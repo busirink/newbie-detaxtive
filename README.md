@@ -1,1 +1,1 @@
-# nexbie-detaxtive
+# newbie-detaxtive
