@@ -366,6 +366,113 @@
 
 ---
 
+## โครงสร้างฐานข้อมูล (Database Schema — 8 ตาราง)
+
+> อ้างอิงจากไฟล์ `supabase/migrations/0001_schema.sql` — เปิด RLS ทุกตารางเพื่อป้องกันการแอบดูเฉลยจากฝั่งเบราว์เซอร์
+
+### แผนภาพความสัมพันธ์ (ER Diagram)
+
+```mermaid
+erDiagram
+  checklist_groups ||--o{ checklist_items : "has up to 7"
+  checklist_groups ||--o{ cases : "assigned to"
+  cases ||--|{ case_income_sources : "has 1..N"
+  cases ||--|{ evidences : "has 3 slots"
+  cases ||--o{ session_answers : "answered in"
+  game_sessions ||--o{ session_answers : "records 5"
+
+  game_settings {
+    int id PK
+    text cheat_sheet_text
+    text tax_bracket_image_url
+    text nit_policy_text
+    text reference_text
+    int tax_threshold
+  }
+  checklist_groups {
+    uuid id PK
+    text name
+  }
+  checklist_items {
+    uuid id PK
+    uuid group_id FK
+    smallint step_number
+    text content
+    smallint sort_order
+  }
+  cases {
+    uuid id PK
+    text case_code
+    text client_name
+    text question
+    text tax_form
+    int total_gross_income
+    int total_expense_deduction
+    int personal_allowance
+    int other_deduction
+    int net_income
+    bool is_multi_income
+    bool is_taxable
+    bool is_deleted
+  }
+  case_income_sources {
+    uuid id PK
+    uuid case_id FK
+    text income_type
+    int gross_amount
+    text calc_mode
+    numeric calc_rate
+    int calc_cap
+    int calc_amount
+    text expense_cap_group
+  }
+  evidences {
+    uuid id PK
+    uuid case_id FK
+    smallint slot_order
+    text category
+    text title
+    text description
+    int deduction_amount
+  }
+  game_sessions {
+    uuid id PK
+    bigint detective_code
+    text player_name
+    smallint credibility
+    smallint correct_count
+    int total_time_sec
+    text department_key
+    timestamptz reported_in_at
+    bool is_visible_on_tv
+    bool is_deleted
+  }
+  session_answers {
+    uuid id PK
+    uuid session_id FK
+    uuid case_id FK
+    bool submitted_taxable
+    bool is_correct
+    int time_spent_sec
+    jsonb case_snapshot
+  }
+```
+
+### สรุปหน้าที่ของทั้ง 8 ตาราง
+
+| # | ชื่อตาราง | หน้าที่ | ฟิลด์สำคัญ | ความสัมพันธ์ |
+| :---: | :--- | :--- | :--- | :--- |
+| **1** | `game_settings` | เก็บ **โพยนักสืบกลาง** ชุดเดียวทั้งเกม (1 แถว: `id = 1`) | `cheat_sheet_text`, `tax_bracket_image_url`, `nit_policy_text`, `reference_text`, `tax_threshold` (`150000`) | ใช้ร่วมทุกเคสและทุกหน้า |
+| **2** | `checklist_groups` | กลุ่มสายอาชีพของเช็คลิสต์ (เช่น ฟรีแลนซ์, พนักงานประจำ) | `id`, `name` | 1 กลุ่ม → มีหลายข้อใน `checklist_items` และผูกกับหลายเคสใน `cases` |
+| **3** | `checklist_items` | ข้อย่อยเช็คลิสต์ในขั้นที่ 1–3 *(จำกัดสูงสุด **7 ข้อ** ต่อกลุ่มด้วย Trigger)* | `group_id`, `step_number` (1–3), `content`, `sort_order` | อยู่ภายใต้ `checklist_groups` |
+| **4** | `cases` | ข้อมูลหลักของคดี (`C01–C15`) และยอดสรุปที่ระบบคำนวณให้อัตโนมัติ | `case_code`, `client_*`, `question`, `tax_form`, `total_gross_income`, `total_expense_deduction`, `personal_allowance`, `other_deduction`, `net_income`, `is_multi_income`, `is_taxable`, `tax_explanation`, `filing_reason`, `is_deleted` | ผูก `checklist_groups`, มีหลาย `case_income_sources`, มี 3 `evidences` |
+| **5** | `case_income_sources` | **แหล่งรายได้ของเคส** (รองรับเคสรายได้เดียว 1 แถว และหลายรายได้ 2+ แถว) | `case_id`, `income_type` (`40(1)`, `40(2)`, `40(8)`), `gross_amount`, `calc_mode` (`percent`/`fixed`), `calc_rate`, `calc_cap`, `calc_amount`, `expense_cap_group` (`40_1_2` เพดานร่วม 100,000) | อยู่ภายใต้ `cases` |
+| **6** | `evidences` | **การ์ดหลักฐาน 3 ใบ** (`slot_order` = `1, 2, 3`) สำหรับพลิกในหน้าเกมหลัก | `case_id`, `slot_order` (1–3), `category` (`expense`/`personal_allowance`/`other_deduction`), `title`, `description`, `image_url`, `deduction_amount` | อยู่ภายใต้ `cases` (1 เคส = 3 ใบเสมอ) |
+| **7** | `game_sessions` | ประวัติการเล่น 1 รอบ (5 เคส) + สถานะแสดงบนจอ TV | `detective_code`, `player_name`, `avatar_key`, `drawn_case_ids[]`, `credibility`, `correct_count`, `total_time_sec`, `department_key`, `reported_in_at`, `is_visible_on_tv`, `is_deleted` | 1 รอบ → มีคำตอบ 5 แถวใน `session_answers` |
+| **8** | `session_answers` | คำตอบรายข้อของแต่ละรอบ พร้อม Snapshot กันประวัติเพี้ยนเมื่อแอดมินแก้เคส | `session_id`, `case_id`, `submitted_taxable` (`null` = หมดเวลา), `is_correct`, `time_spent_sec` (0–40), `case_snapshot` (JSON) | เชื่อม `game_sessions` กับ `cases` |
+
+---
+
 ## Tech Stack (ปรับโครงสร้างฐานข้อมูล)
 
 | หมวดหมู่ | เทคโนโลยี / เครื่องมือ | ใช้ทำอะไรในโปรเจกต์ |
